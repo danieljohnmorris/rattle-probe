@@ -1,0 +1,7 @@
+target/
+bazel-*/
+bazel-bin
+bazel-out
+bazel-testlogs
+Seed.lock
+.DS_Store
