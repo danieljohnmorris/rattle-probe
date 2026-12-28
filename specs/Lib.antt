@@ -1,0 +1,27 @@
+-- Copyright 2026 Daniel Morris
+-- SPDX-License-Identifier: Apache-2.0
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use Bool, true, false, ◌≡◌, ◌<◌, ◌≤◌, ◌+◌, cond, eqb, ltb, ◌&&◌, ◌||◌
+
+abbrev pub GROUP_X25519MLKEM768 : ℕ
+GROUP_X25519MLKEM768 = 4588
+
+abbrev pub is_pq_group : ℕ → Bool
+is_pq_group grp = eqb grp GROUP_X25519MLKEM768
+
+abbrev pub is_tls13_cipher : ℕ → Bool
+is_tls13_cipher cs = eqb cs 4865 || eqb cs 4866 || eqb cs 4867
+
+abbrev pub policy_pass : Bool → Bool → Bool → Bool → ℕ → ℕ → Bool → Bool → Bool
+policy_pass req_pq req_tls13 is_pq is_tls13 min_days cert_days fail_on_warn has_warn =
+    let pq_ok = cond req_pq is_pq true in
+    let tls_ok = cond req_tls13 is_tls13 true in
+    let days_ok = cond (ltb cert_days min_days) false true in
+    let warn_ok = cond fail_on_warn (cond has_warn false true) true in
+    pq_ok && (tls_ok && (days_ok && warn_ok))
+
+abbrev pub exit_code_for : Bool → Bool → ℕ
+exit_code_for ok conn_err = cond conn_err 2 (cond ok 0 1)
+
+abbrev pub valid_port : ℕ → Bool
+valid_port p = cond (ltb 0 p) (cond (ltb p 65536) true false) false
