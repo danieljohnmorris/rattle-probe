@@ -1,5 +1,11 @@
 # `rattle-probe`
 
+[![CI](https://github.com/danieljohnmorris/rattle-probe/actions/workflows/ci.yml/badge.svg)](https://github.com/danieljohnmorris/rattle-probe/actions/workflows/ci.yml)
+[![rattle_tls_crypto proof](https://maraca.dev/badge/rattle_tls_crypto.svg)](https://maraca.dev/#/seeds/rattle_tls_crypto)
+[![rattle_tls_crypto score](https://maraca.dev/badge/rattle_tls_crypto.svg?metric=score)](https://maraca.dev/#/seeds/rattle_tls_crypto)
+[![Docs](https://img.shields.io/badge/docs-rattle--probe-0f766e)](https://danieljohnmorris.github.io/rattle-probe/)
+[![License](https://img.shields.io/badge/license-Apache--2.0-555)](LICENSE)
+
 Zero-C, AnTT-proved TLS 1.3 and post-quantum `X25519MLKEM768` (`0x11ec`) diagnostic and CI audit CLI, built on `rattle_tls` and `rattle_async`.
 
 - **Zero C, zero OpenSSL runtime dependency.** Pure Rattle from TCP socket through TLS 1.3 record/handshake, `X25519MLKEM768` hybrid key exchange, and X.509 certificate verification. Binary size: `301 KB`, linking only `/usr/lib/libSystem.B.dylib` on macOS.
