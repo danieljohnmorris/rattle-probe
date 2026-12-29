@@ -6,13 +6,17 @@
 pub mod policy;
 
 use policy::{
-    evaluate_policy, exit_code_for, is_pq_group, is_tls13_cipher, json_escape,
-    parse_host_port, parse_u64_arg,
+    cert_remaining_days, compute_has_warn, evaluate_policy, exit_code_for, format_json_error,
+    format_socket_addr, is_pq_group, is_tls13_cipher, json_escape, parse_host_port, parse_u64_arg,
 };
 use rattle_tls::sync::TlsStream;
-use rattle_tls::{ClientConfig, TlsError};
+use rattle_tls::{
+    ClientConfig, ParsedCert, ServerCertVerifier, TlsError, WebPkiServerVerifier, X509Error,
+};
 use std::env;
 use std::net::TcpStream;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 #[derive(Drop)]
@@ -48,9 +52,7 @@ fn print_help() {
 }
 
 #[partial]
-#[unconfined]
-fn parse_args() -> Result<CliOpts, String> {
-    let args: Vec<String> = env::args().collect();
+fn parse_args(args: &[String]) -> Result<CliOpts, String> {
     let mut opts = CliOpts {
         target: String::new(),
         alpn_h2_only: false,
@@ -130,12 +132,69 @@ fn tls_err_name(e: TlsError) -> &'static str {
     }
 }
 
+#[derive(Drop)]
+struct CapturingCertVerifier {
+    inner: WebPkiServerVerifier,
+    not_after: Arc<AtomicU64>,
+    verified_at: Arc<AtomicU64>,
+}
+
+impl ServerCertVerifier for CapturingCertVerifier {
+    #[partial]
+    fn verify_server_cert(
+        &self,
+        cert_chain_der: &[Vec<u8>],
+        server_name: &str,
+        now_unix: u64,
+    ) -> Result<ParsedCert, X509Error> {
+        let leaf = self.inner.verify_server_cert(cert_chain_der, server_name, now_unix)?;
+        self.not_after.store(leaf.not_after, Ordering::Relaxed);
+        self.verified_at.store(now_unix, Ordering::Relaxed);
+        Ok(leaf)
+    }
+}
+
+#[derive(Drop)]
+struct ProbeResult {
+    tcp_us: u64,
+    tls_us: u64,
+    cipher: u16,
+    cipher_name: &'static str,
+    group: u16,
+    group_name: &'static str,
+    alpn: Option<&'static str>,
+    used_hrr: bool,
+    cert_days: u64,
+}
+
+#[partial]
+#[unconfined]
+fn emit_cli_error(json: bool, msg: &str) {
+    if json {
+        println!("{}", format_json_error(msg));
+    } else {
+        println!("error: {}", msg);
+    }
+}
+
 #[partial]
 #[unconfined]
 fn probe_once(host: &str, port: u16, offer_pq: bool, alpn_h2_only: bool, alpn_http11_only: bool)
-    -> Result<(u64, u64, u16, &'static str, u16, &'static str, Option<&'static str>, bool), TlsError>
+    -> Result<ProbeResult, TlsError>
 {
-    let mut cfg = ClientConfig::new(host)?.with_pq_hybrid(offer_pq);
+    let Some(base_verifier) = WebPkiServerVerifier::from_system_roots() else {
+        return Err(TlsError::NoSystemRoots);
+    };
+    let not_after = Arc::new(AtomicU64::new(0));
+    let verified_at = Arc::new(AtomicU64::new(0));
+    let verifier = CapturingCertVerifier {
+        inner: base_verifier,
+        not_after: Arc::clone(&not_after),
+        verified_at: Arc::clone(&verified_at),
+    };
+    let mut cfg = ClientConfig::new(host)?
+        .with_pq_hybrid(offer_pq)
+        .with_cert_verifier(Arc::new(verifier));
     if alpn_h2_only {
         cfg = cfg.with_alpn_h2_only();
     } else if alpn_http11_only {
@@ -143,7 +202,7 @@ fn probe_once(host: &str, port: u16, offer_pq: bool, alpn_h2_only: bool, alpn_ht
     } else {
         cfg = cfg.with_alpn_h2();
     }
-    let addr = format!("{}:{}", host, port);
+    let addr = format_socket_addr(host, port);
     let t_tcp = Instant::now();
     let Ok(tcp) = TcpStream::connect(addr.as_str()) else { return Err(TlsError::Io); };
     let tcp_raw = t_tcp.elapsed().as_micros();
@@ -157,18 +216,43 @@ fn probe_once(host: &str, port: u16, offer_pq: bool, alpn_h2_only: bool, alpn_ht
     let group = stream.negotiated_group();
     let group_name = stream.negotiated_group_name();
     let alpn = stream.negotiated_alpn();
-    let hrr = stream.used_hrr();
+    let used_hrr = stream.used_hrr();
     let _ = stream.shutdown();
-    Ok((tcp_us, tls_us, cipher, cipher_name, group, group_name, alpn, hrr))
+    let cert_days = cert_remaining_days(
+        not_after.load(Ordering::Relaxed),
+        verified_at.load(Ordering::Relaxed),
+    );
+    Ok(ProbeResult {
+        tcp_us,
+        tls_us,
+        cipher,
+        cipher_name,
+        group,
+        group_name,
+        alpn,
+        used_hrr,
+        cert_days,
+    })
 }
 
 #[partial]
 #[unconfined]
 fn main() {
-    let opts = match parse_args() {
+    let args: Vec<String> = env::args().collect();
+    let mut want_json = false;
+    let mut ai: usize = 1;
+    while ai < args.len() {
+        if args[ai].as_str() == "--json" {
+            want_json = true;
+            break;
+        }
+        ai = ai.saturating_add(1);
+    }
+
+    let opts = match parse_args(args.as_slice()) {
         Ok(o) => o,
         Err(msg) => {
-            println!("error: {}", msg);
+            emit_cli_error(want_json, msg.as_str());
             std::process::exit(exit_code_for(false, true) as i32);
         }
     };
@@ -177,40 +261,48 @@ fn main() {
         return;
     }
     let Some((host, port)) = parse_host_port(opts.target.as_str()) else {
-        println!("error: invalid target '{}'", opts.target);
+        let msg = format!("invalid target '{}'", opts.target);
+        emit_cli_error(opts.json, msg.as_str());
         std::process::exit(exit_code_for(false, true) as i32);
     };
 
-    match probe_once(host.as_str(), port, true, opts.alpn_h2_only, opts.alpn_http11_only) {
+    let primary = probe_once(host.as_str(), port, true, opts.alpn_h2_only, opts.alpn_http11_only);
+    let (fallback_str, fallback_failed) = if opts.fallback_check {
+        match probe_once(host.as_str(), port, false, opts.alpn_h2_only, opts.alpn_http11_only) {
+            Ok(fb) => (format!("{} (0x{:04x})", fb.group_name, fb.group), false),
+            Err(fe) => (format!("error ({})", tls_err_name(fe)), true),
+        }
+    } else {
+        (String::new(), false)
+    };
+
+    match primary {
         Err(e) => {
             let err_s = tls_err_name(e);
             if opts.json {
+                let fb_json = if opts.fallback_check {
+                    format!(",\"classical_fallback\":\"{}\"", json_escape(fallback_str.as_str()))
+                } else {
+                    String::new()
+                };
                 println!(
-                    "{{\"host\":\"{}\",\"port\":{},\"ok\":false,\"error\":\"{}\"}}",
-                    json_escape(host.as_str()), port, err_s
+                    "{{\"host\":\"{}\",\"port\":{},\"ok\":false,\"error\":\"{}\"{}}}",
+                    json_escape(host.as_str()), port, err_s, fb_json
                 );
             } else {
-                println!("TARGET   {}:{}", host, port);
+                println!("TARGET   {}", format_socket_addr(host.as_str(), port));
                 println!("STATUS   ERROR ({})", err_s);
+                if opts.fallback_check {
+                    println!("FALLBACK {}", fallback_str);
+                }
             }
             std::process::exit(exit_code_for(false, true) as i32);
         }
-        Ok((tcp_us, tls_us, cipher, cipher_name, group, group_name, alpn, used_hrr)) => {
-            let pq = is_pq_group(group);
-            let tls13 = is_tls13_cipher(cipher);
-            let alpn_str = match alpn { Some(s) => s, None => "none" };
-            let mut has_warn = false;
-            if !pq { has_warn = true; }
-            if opts.min_days > 0 { has_warn = true; }
-
-            let fallback_group_str = if opts.fallback_check {
-                match probe_once(host.as_str(), port, false, opts.alpn_h2_only, opts.alpn_http11_only) {
-                    Ok((_, _, _, _, fg, fgn, _, _)) => format!("{} (0x{:04x})", fgn, fg),
-                    Err(fe) => format!("error ({})", tls_err_name(fe)),
-                }
-            } else {
-                String::new()
-            };
+        Ok(res) => {
+            let pq = is_pq_group(res.group);
+            let tls13 = is_tls13_cipher(res.cipher);
+            let alpn_str = match res.alpn { Some(s) => s, None => "none" };
+            let has_warn = compute_has_warn(pq, fallback_failed);
 
             let policy_ok = evaluate_policy(
                 opts.require_pq,
@@ -218,45 +310,47 @@ fn main() {
                 pq,
                 tls13,
                 opts.min_days,
-                if opts.min_days == 0 { 0 } else { 0 },
+                res.cert_days,
                 opts.fail_on_warn,
                 has_warn,
             );
-            let tcp_ms_whole = tcp_us / 1000;
-            let tcp_ms_frac = (tcp_us % 1000) / 10;
-            let tls_ms_whole = tls_us / 1000;
-            let tls_ms_frac = (tls_us % 1000) / 10;
+            let tcp_ms_whole = res.tcp_us / 1000;
+            let tcp_ms_frac = (res.tcp_us % 1000) / 10;
+            let tls_ms_whole = res.tls_us / 1000;
+            let tls_ms_frac = (res.tls_us % 1000) / 10;
 
             if opts.json {
                 let fb_json = if opts.fallback_check {
-                    format!(",\"classical_fallback\":\"{}\"", json_escape(fallback_group_str.as_str()))
+                    format!(",\"classical_fallback\":\"{}\"", json_escape(fallback_str.as_str()))
                 } else {
                     String::new()
                 };
                 println!(
-                    "{{\"host\":\"{}\",\"port\":{},\"ok\":{},\"tls13\":{},\"pq_hybrid\":{},\"cipher\":\"{}\",\"cipher_id\":{},\"group\":\"{}\",\"group_id\":{},\"alpn\":\"{}\",\"hrr\":{},\"tcp_ms\":{}.{:02},\"tls_ms\":{}.{:02}{}}}",
+                    "{{\"host\":\"{}\",\"port\":{},\"ok\":{},\"tls13\":{},\"pq_hybrid\":{},\"cert_days\":{},\"cipher\":\"{}\",\"cipher_id\":{},\"group\":\"{}\",\"group_id\":{},\"alpn\":\"{}\",\"hrr\":{},\"tcp_ms\":{}.{:02},\"tls_ms\":{}.{:02}{}}}",
                     json_escape(host.as_str()), port,
                     if policy_ok { "true" } else { "false" },
                     if tls13 { "true" } else { "false" },
                     if pq { "true" } else { "false" },
-                    cipher_name, cipher,
-                    group_name, group,
+                    res.cert_days,
+                    res.cipher_name, res.cipher,
+                    res.group_name, res.group,
                     alpn_str,
-                    if used_hrr { "true" } else { "false" },
+                    if res.used_hrr { "true" } else { "false" },
                     tcp_ms_whole, tcp_ms_frac,
                     tls_ms_whole, tls_ms_frac,
                     fb_json,
                 );
             } else {
-                println!("TARGET     {}:{}", host, port);
-                println!("TLS        {} ({} · 0x{:04x})", if tls13 { "1.3" } else { "other" }, cipher_name, cipher);
-                println!("KEY SHARE  {} (0x{:04x}) [{}]", group_name, group, if pq { "POST-QUANTUM HYBRID" } else { "classical" });
+                println!("TARGET     {}", format_socket_addr(host.as_str(), port));
+                println!("TLS        {} ({} · 0x{:04x})", if tls13 { "1.3" } else { "other" }, res.cipher_name, res.cipher);
+                println!("KEY SHARE  {} (0x{:04x}) [{}]", res.group_name, res.group, if pq { "POST-QUANTUM HYBRID" } else { "classical" });
+                println!("CERT DAYS  {}", res.cert_days);
                 println!("ALPN       {}", alpn_str);
-                println!("HRR        {}", if used_hrr { "yes" } else { "no" });
+                println!("HRR        {}", if res.used_hrr { "yes" } else { "no" });
                 println!("TCP        {}.{:02} ms", tcp_ms_whole, tcp_ms_frac);
                 println!("TLS        {}.{:02} ms (handshake + X.509 verify)", tls_ms_whole, tls_ms_frac);
                 if opts.fallback_check {
-                    println!("FALLBACK   {}", fallback_group_str);
+                    println!("FALLBACK   {}", fallback_str);
                 }
                 println!("POLICY     {}", if policy_ok { "PASS" } else { "FAIL" });
             }

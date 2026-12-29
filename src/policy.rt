@@ -7,6 +7,7 @@ pub const GROUP_X25519MLKEM768: u16 = 0x11ec;
 pub const CIPHER_AES_128_GCM_SHA256: u16 = 0x1301;
 pub const CIPHER_AES_256_GCM_SHA384: u16 = 0x1302;
 pub const CIPHER_CHACHA20_POLY1305_SHA256: u16 = 0x1303;
+pub const SECS_PER_DAY: u64 = 86_400;
 
 #[total]
 pub fn is_pq_group(group: u16) -> bool
@@ -60,42 +61,121 @@ pub fn exit_code_for(policy_ok: bool, conn_err: bool) -> u32
     if conn_err { 2 } else if policy_ok { 0 } else { 1 }
 }
 
-/// Parse `host` or `host:port` (defaults to port `443`).
+/// Compute remaining whole validity days from leaf certificate `not_after` and `now_unix`.
+#[total]
+pub fn cert_remaining_days(not_after_unix: u64, now_unix: u64) -> u64 {
+    if not_after_unix <= now_unix {
+        0
+    } else {
+        (not_after_unix - now_unix) / SECS_PER_DAY
+    }
+}
+
+/// Aggregate warning conditions across PQ negotiation and optional classical fallback probe.
+#[total]
+pub fn compute_has_warn(is_pq: bool, fallback_failed: bool) -> bool {
+    !is_pq || fallback_failed
+}
+
+/// Format a host and port as a TCP socket address (`[ipv6]:port` for IPv6 literals, `host:port` otherwise).
+#[partial]
+pub fn format_socket_addr(host: &str, port: u16) -> String {
+    let b = host.as_bytes();
+    let mut has_colon = false;
+    let mut i: usize = 0;
+    while i < b.len() {
+        if b[i] == b':' {
+            has_colon = true;
+            break;
+        }
+        i = i.saturating_add(1);
+    }
+    if has_colon {
+        format!("[{}]:{}", host, port)
+    } else {
+        format!("{}:{}", host, port)
+    }
+}
+
+/// Render a machine-readable JSON error object for CLI/argument validation failures.
+#[partial]
+pub fn format_json_error(msg: &str) -> String {
+    format!("{{\"ok\":false,\"error\":\"{}\"}}", json_escape(msg))
+}
+
+#[partial]
+fn parse_port_slice(port_slice: &[u8]) -> Option<u16> {
+    if port_slice.is_empty() { return None; }
+    let mut p: u32 = 0;
+    let mut j: usize = 0;
+    while j < port_slice.len() {
+        let c = port_slice[j];
+        if c < b'0' || c > b'9' { return None; }
+        p = p.saturating_mul(10).saturating_add((c - b'0') as u32);
+        if p >= 65536 { return None; }
+        j = j.saturating_add(1);
+    }
+    if !valid_port(p) { return None; }
+    Some(p as u16)
+}
+
+/// Parse `host`, `host:port`, `[ipv6]`, `[ipv6]:port`, or bare `ipv6` (defaults to port `443`).
 #[partial]
 pub fn parse_host_port(raw: &str) -> Option<(String, u16)> {
     let b = raw.as_bytes();
     if b.is_empty() { return None; }
-    let mut colon: Option<usize> = None;
+    if b[0] == b'[' {
+        let mut close_pos: Option<usize> = None;
+        let mut has_colon = false;
+        let mut i: usize = 1;
+        while i < b.len() {
+            if b[i] == b']' {
+                close_pos = Some(i);
+                break;
+            }
+            if b[i] == b'[' { return None; }
+            if b[i] == b':' { has_colon = true; }
+            i = i.saturating_add(1);
+        }
+        let close = close_pos?;
+        if close <= 1 || !has_colon { return None; }
+        let host_slice = &b[1..close];
+        let Ok(host) = core::str::from_utf8(host_slice) else { return None; };
+        let after = close.saturating_add(1);
+        if after == b.len() {
+            return Some((String::from(host), 443));
+        }
+        if b[after] != b':' { return None; }
+        let port = parse_port_slice(&b[after.saturating_add(1)..])?;
+        return Some((String::from(host), port));
+    }
+
+    let mut colon_count: usize = 0;
+    let mut last_colon: usize = 0;
     let mut i: usize = 0;
     while i < b.len() {
-        if b[i] == b':' { colon = Some(i); }
+        if b[i] == b'[' || b[i] == b']' { return None; }
+        if b[i] == b':' {
+            colon_count = colon_count.saturating_add(1);
+            last_colon = i;
+        }
         i = i.saturating_add(1);
     }
-    match colon {
-        None => Some((String::from(raw), 443)),
-        Some(pos) => {
-            if pos == 0 || pos.saturating_add(1) >= b.len() { return None; }
-            let host_slice = &b[..pos];
-            let port_slice = &b[pos.saturating_add(1)..];
-            let Ok(host) = core::str::from_utf8(host_slice) else { return None; };
-            let mut p: u32 = 0;
-            let mut j: usize = 0;
-            while j < port_slice.len() {
-                let c = port_slice[j];
-                if c < b'0' || c > b'9' { return None; }
-                p = p.saturating_mul(10).saturating_add((c - b'0') as u32);
-                if p >= 65536 { return None; }
-                j = j.saturating_add(1);
-            }
-            if !valid_port(p) { return None; }
-            Some((String::from(host), p as u16))
-        }
+    if colon_count == 0 || colon_count >= 2 {
+        return Some((String::from(raw), 443));
     }
+    if last_colon == 0 || last_colon.saturating_add(1) >= b.len() { return None; }
+    let host_slice = &b[..last_colon];
+    let port_slice = &b[last_colon.saturating_add(1)..];
+    let Ok(host) = core::str::from_utf8(host_slice) else { return None; };
+    let port = parse_port_slice(port_slice)?;
+    Some((String::from(host), port))
 }
 
-/// Minimal RFC 8259 JSON string escaping (escapes `"`, `\`, and control chars `< 0x20`).
+/// Minimal RFC 8259 JSON string escaping (escapes `"`, `\`, and all control chars `< 0x20`).
 #[partial]
 pub fn json_escape(s: &str) -> String {
+    let hex: &[u8; 16] = b"0123456789abcdef";
     let b = s.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(b.len().saturating_add(8));
     let mut i: usize = 0;
@@ -106,7 +186,15 @@ pub fn json_escape(s: &str) -> String {
         else if c == b'\n' { out.extend_from_slice(b"\\n"); }
         else if c == b'\r' { out.extend_from_slice(b"\\r"); }
         else if c == b'\t' { out.extend_from_slice(b"\\t"); }
-        else if c >= 0x20 { out.push(c); }
+        else if c < 0x20 {
+            out.extend_from_slice(b"\\u00");
+            let hi = ((c >> 4) & 0x0f) as usize;
+            let lo = (c & 0x0f) as usize;
+            out.push(hex[hi]);
+            out.push(hex[lo]);
+        } else {
+            out.push(c);
+        }
         i = i.saturating_add(1);
     }
     match core::str::from_utf8(out.as_slice()) {
@@ -162,16 +250,56 @@ fn test_parse_host_port() {
     let (h2, p2) = parse_host_port("example.com:8443").unwrap();
     assert_eq!(h2, "example.com");
     assert_eq!(p2, 8443);
+    // IPv6 bracketed with port, bracketed without port, and bare IPv6
+    let (h3, p3) = parse_host_port("[::1]:443").unwrap();
+    assert_eq!(h3, "::1");
+    assert_eq!(p3, 443);
+    assert_eq!(format_socket_addr(h3.as_str(), p3), "[::1]:443");
+    let (h4, p4) = parse_host_port("[2001:db8::1]:8443").unwrap();
+    assert_eq!(h4, "2001:db8::1");
+    assert_eq!(p4, 8443);
+    let (h5, p5) = parse_host_port("[2001:db8::1]").unwrap();
+    assert_eq!(h5, "2001:db8::1");
+    assert_eq!(p5, 443);
+    let (h6, p6) = parse_host_port("2001:db8::1").unwrap();
+    assert_eq!(h6, "2001:db8::1");
+    assert_eq!(p6, 443);
+    assert_eq!(format_socket_addr("example.com", 443), "example.com:443");
+
     assert!(parse_host_port("").is_none());
     assert!(parse_host_port(":443").is_none());
     assert!(parse_host_port("host:0").is_none());
     assert!(parse_host_port("host:99999").is_none());
+    assert!(parse_host_port("[]:443").is_none());
+    assert!(parse_host_port("[::1]:0").is_none());
+    assert!(parse_host_port("[::1]:99999").is_none());
+    assert!(parse_host_port("[::1").is_none());
+    assert!(parse_host_port("[example.com]:443").is_none());
 }
 
 #[test]
 fn test_json_escape() {
     assert_eq!(json_escape("plain"), "plain");
     assert_eq!(json_escape("a\"b\\c\nd"), "a\\\"b\\\\c\\nd");
+    assert_eq!(json_escape("a\u{0008}b"), "a\\u0008b");
+    assert_eq!(json_escape("a\u{0000}b\u{001f}c"), "a\\u0000b\\u001fc");
+    assert_eq!(format_json_error("bad \"arg\""), "{\"ok\":false,\"error\":\"bad \\\"arg\\\"\"}");
+}
+
+#[test]
+fn test_cert_remaining_days_and_warnings() {
+    assert_eq!(cert_remaining_days(1_000, 1_000), 0);
+    assert_eq!(cert_remaining_days(500, 1_000), 0);
+    assert_eq!(cert_remaining_days(1_000 + 86_399, 1_000), 0);
+    assert_eq!(cert_remaining_days(1_000 + 86_400, 1_000), 1);
+    assert_eq!(cert_remaining_days(1_000 + 90 * 86_400 + 123, 1_000), 90);
+    assert!(evaluate_policy(false, true, true, true, 30, cert_remaining_days(1_000 + 90 * 86_400, 1_000), true, false));
+    assert!(!evaluate_policy(false, true, true, true, 30, cert_remaining_days(1_000 + 10 * 86_400, 1_000), false, false));
+
+    assert!(!compute_has_warn(true, false));
+    assert!(compute_has_warn(false, false));
+    assert!(compute_has_warn(true, true));
+    assert!(!evaluate_policy(false, false, true, true, 0, 90, true, compute_has_warn(true, true)));
 }
 
 #[test]
