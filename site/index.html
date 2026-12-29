@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>rattle-probe v0.1.0 — Zero-C AnTT-Proved TLS 1.3 & Post-Quantum CLI</title>
+  <meta property="og:title" content="rattle-probe v0.1.0">
+  <meta property="og:description" content="Zero-C, AnTT-proved TLS 1.3 and post-quantum X25519MLKEM768 diagnostic and CI audit CLI built on rattle-tls and rattle-async.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="stack-bar">
+    <div class="stack-bar-inner">
+      <a class="stack-brand" href="https://x.com/danielmorris" target="_blank" rel="noopener noreferrer">@danielmorris</a>
+      <nav class="stack-links">
+        <a href="https://danieljohnmorris.github.io/rattle-async/">rattle-async</a>
+        <a href="https://danieljohnmorris.github.io/rattle-tls/">rattle-tls</a>
+        <a href="https://danieljohnmorris.github.io/rattle-pg/">rattle-pg</a>
+        <a href="https://danieljohnmorris.github.io/rattle-migrate/">rattle-migrate</a>
+        <a href="https://danieljohnmorris.github.io/rattle-jobs/">rattle-jobs</a>
+        <a href="https://danieljohnmorris.github.io/rattle-probe/" class="active">rattle-probe</a>
+        <a href="https://danieljohnmorris.github.io/rattle-prop/">rattle-prop</a>
+        <a href="https://danieljohnmorris.github.io/rattle-cli/">rattle-cli</a>
+        <a href="https://maraca.dev">maraca.dev</a>
+        <a href="https://rattle-lang.org">rattle-lang.org</a>
+      </nav>
+    </div>
+  </div>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="logo" href="index.html"><span>rattle-probe</span><span class="logo-ver">v0.1.0</span></a>
+      <nav class="nav-links">
+        <a href="index.html" class="current">Overview</a>
+        <a href="#quickstart">Quickstart</a>
+        <a href="#guarantees">AnTT Proofs</a>
+        <a href="https://github.com/danieljohnmorris/rattle-probe" class="nav-cta">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <h1>TLS 1.3 &amp; post-quantum diagnostics, proved in AnTT.</h1>
+          <p class="lead">Zero-C, zero-OpenSSL diagnostic and CI audit CLI built on <code>rattle-tls</code> and <code>rattle-async</code>. Probes TLS 1.3 handshakes, <code>X25519MLKEM768</code> (<code>0x11ec</code>) hybrid key exchange, ALPN negotiation, and leaf certificate expiry in a 301 KB native binary.</p>
+          <div class="hero-actions">
+            <div class="install-cmd">
+              <span>$ maraca add rattle_probe</span>
+              <button type="button" data-copy="maraca add rattle_probe">Copy</button>
+            </div>
+            <a class="btn-secondary" href="https://github.com/danieljohnmorris/rattle-probe">View source</a>
+          </div>
+        </div>
+        <ul class="ledger">
+          <li><span class="ledger-key">AnTT Policy Core</span><span class="ledger-val"><strong>src/policy.rt</strong> · <code>specs/Lib.antt</code> · 0 axioms · 0 proof holes</span></li>
+          <li><span class="ledger-key">Post-Quantum</span><span class="ledger-val"><strong>X25519MLKEM768</strong> (<code>0x11ec</code>) hybrid key exchange + <code>--pq-fallback</code></span></li>
+          <li><span class="ledger-key">CI Audit Gates</span><span class="ledger-val"><code>--json</code> · <code>--require-pq</code> · <code>--require-tls13</code> · <code>--min-days &lt;N&gt;</code> · <code>--fail-on-warn</code></span></li>
+          <li><span class="ledger-key">Latency</span><span class="ledger-val"><strong>46.8 ms median</strong> on <code>cloudflare.com:443</code> vs 63.6 ms <code>openssl s_client</code> (26% faster)</span></li>
+        </ul>
+      </div>
+    </section>
+
+    <div class="container">
+      <h2 id="quickstart">Quickstart</h2>
+      <div class="code-tabs">
+        <div class="tab-bar" role="tablist">
+          <button class="tab-btn" role="tab" aria-selected="true" data-tab="t0">CLI Audit</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="t1">JSON Output</button>
+          <button class="tab-btn" role="tab" aria-selected="false" data-tab="t2">Build &amp; Verify</button>
+        </div>
+        <div class="tab-panel active" data-panel="t0">
+<pre>rattle-probe cloudflare.com
+rattle-probe cloudflare.com --pq-fallback --json
+rattle-probe example.com:443 --require-pq --require-tls13 --min-days 14 --fail-on-warn</pre>
+        </div>
+        <div class="tab-panel" data-panel="t1">
+<pre>{
+  "host": "cloudflare.com",
+  "port": 443,
+  "ok": true,
+  "tls_version": "TLSv1.3",
+  "group": "X25519MLKEM768",
+  "cert_days": 34
+}</pre>
+        </div>
+        <div class="tab-panel" data-panel="t2">
+<pre>maraca shake --brief
+maraca test
+maraca build</pre>
+        </div>
+      </div>
+
+      <h2 id="guarantees">Proved Guarantees</h2>
+      <table class="data-table">
+        <thead><tr><th>Law</th><th>Invariant</th><th>Protection</th></tr></thead>
+        <tbody>
+          <tr><td><code>is_pq_group</code></td><td>Exact classification of <code>X25519MLKEM768</code> (<code>0x11ec</code>) hybrid PQ key exchange</td><td>Exit code 1 on <code>--require-pq</code> miss</td></tr>
+          <tr><td><code>is_tls13_cipher</code></td><td>Allows only RFC 8446 TLS 1.3 AEAD suites</td><td>Exit code 1 on <code>--require-tls13</code> miss</td></tr>
+          <tr><td><code>valid_port</code></td><td>Strict <code>1..=65535</code> port validation + IPv6 bracket parsing</td><td>Exit code 2 on invalid target</td></tr>
+          <tr><td><code>evaluate_policy</code></td><td>Deterministic fail-closed policy evaluation over PQ, TLS 1.3, <code>min_days</code>, and warnings</td><td><code>0</code> pass / <code>1</code> policy fail / <code>2</code> error</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <span>rattle-probe v0.1.0 · Apache-2.0 · Part of the Rattle Verified Stack</span>
+      <a href="https://github.com/danieljohnmorris/rattle-probe">github.com/danieljohnmorris/rattle-probe</a>
+    </div>
+  </footer>
+  <script src="app.js"></script>
+</body>
+</html>
