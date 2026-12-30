@@ -63,7 +63,9 @@ pub fn exit_code_for(policy_ok: bool, conn_err: bool) -> u32
 
 /// Compute remaining whole validity days from leaf certificate `not_after` and `now_unix`.
 #[total]
-pub fn cert_remaining_days(not_after_unix: u64, now_unix: u64) -> u64 {
+pub fn cert_remaining_days(not_after_unix: u64, now_unix: u64) -> u64
+    ensures exact { result ≡ specs.cert_remaining_days not_after_unix now_unix }
+{
     if not_after_unix <= now_unix {
         0
     } else {
@@ -73,13 +75,15 @@ pub fn cert_remaining_days(not_after_unix: u64, now_unix: u64) -> u64 {
 
 /// Aggregate warning conditions across PQ negotiation and optional classical fallback probe.
 #[total]
-pub fn compute_has_warn(is_pq: bool, fallback_failed: bool) -> bool {
+pub fn compute_has_warn(is_pq: bool, fallback_failed: bool) -> bool
+    ensures exact { result ≡ specs.compute_has_warn is_pq fallback_failed }
+{
     !is_pq || fallback_failed
 }
 
 /// Format a host and port as a TCP socket address (`[ipv6]:port` for IPv6 literals, `host:port` otherwise).
 #[partial]
-pub fn format_socket_addr(host: &str, port: u16) -> String {
+pub(crate) fn format_socket_addr(host: &str, port: u16) -> String {
     let b = host.as_bytes();
     let mut has_colon = false;
     let mut i: usize = 0;
@@ -99,7 +103,7 @@ pub fn format_socket_addr(host: &str, port: u16) -> String {
 
 /// Render a machine-readable JSON error object for CLI/argument validation failures.
 #[partial]
-pub fn format_json_error(msg: &str) -> String {
+pub(crate) fn format_json_error(msg: &str) -> String {
     format!("{{\"ok\":false,\"error\":\"{}\"}}", json_escape(msg))
 }
 
@@ -121,7 +125,7 @@ fn parse_port_slice(port_slice: &[u8]) -> Option<u16> {
 
 /// Parse `host`, `host:port`, `[ipv6]`, `[ipv6]:port`, or bare `ipv6` (defaults to port `443`).
 #[partial]
-pub fn parse_host_port(raw: &str) -> Option<(String, u16)> {
+pub(crate) fn parse_host_port(raw: &str) -> Option<(String, u16)> {
     let b = raw.as_bytes();
     if b.is_empty() { return None; }
     if b[0] == b'[' {
@@ -174,7 +178,7 @@ pub fn parse_host_port(raw: &str) -> Option<(String, u16)> {
 
 /// Minimal RFC 8259 JSON string escaping (escapes `"`, `\`, and all control chars `< 0x20`).
 #[partial]
-pub fn json_escape(s: &str) -> String {
+pub(crate) fn json_escape(s: &str) -> String {
     let hex: &[u8; 16] = b"0123456789abcdef";
     let b = s.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(b.len().saturating_add(8));
@@ -205,7 +209,7 @@ pub fn json_escape(s: &str) -> String {
 
 /// Parse an unsigned decimal integer from CLI flag arguments.
 #[partial]
-pub fn parse_u64_arg(s: &str) -> Option<u64> {
+pub(crate) fn parse_u64_arg(s: &str) -> Option<u64> {
     let b = s.as_bytes();
     if b.is_empty() { return None; }
     let mut v: u64 = 0;

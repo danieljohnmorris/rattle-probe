@@ -1,7 +1,7 @@
 -- Copyright 2026 Daniel Morris
 -- SPDX-License-Identifier: Apache-2.0
 from Prim.Native.Nat use ℕ
-from RattleGenerated.Prelude use Bool, true, false, ◌≡◌, ◌<◌, ◌≤◌, ◌+◌, cond, eqb, ltb, ◌&&◌, ◌||◌
+from RattleGenerated.Prelude use Bool, true, false, ◌≡◌, ◌<◌, ◌≤◌, ◌+◌, ◌-◌, ◌/◌, cond, eqb, ltb, not, ◌&&◌, ◌||◌
 
 abbrev pub GROUP_X25519MLKEM768 : ℕ
 GROUP_X25519MLKEM768 = 4588
@@ -25,3 +25,9 @@ exit_code_for ok conn_err = cond conn_err 2 (cond ok 0 1)
 
 abbrev pub valid_port : ℕ → Bool
 valid_port p = cond (ltb 0 p) (cond (ltb p 65536) true false) false
+
+abbrev pub cert_remaining_days : ℕ → ℕ → ℕ
+cert_remaining_days not_after now = cond (ltb now not_after) ((not_after - now) / 86400) 0
+
+abbrev pub compute_has_warn : Bool → Bool → Bool
+compute_has_warn is_pq fallback_failed = not is_pq || fallback_failed
