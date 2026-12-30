@@ -13,3 +13,6 @@ rattle = "0.1.0"
 
 [dependencies]
 rattle_tls = "^0.5.0"
+
+[policy]
+level = "proved"
