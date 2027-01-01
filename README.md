@@ -9,7 +9,7 @@
 Zero-C, AnTT-proved TLS 1.3 and post-quantum `X25519MLKEM768` (`0x11ec`) diagnostic and CI audit CLI, built on [`rattle-tls`](https://github.com/danieljohnmorris/rattle-tls) and [`rattle-async`](https://github.com/danieljohnmorris/rattle-async).
 
 - **Documentation:** [danieljohnmorris.github.io/rattle-probe](https://danieljohnmorris.github.io/rattle-probe/)
-- **Registry:** `maraca install rattle_probe` (`v0.1.1`, **7/7 ★ `full_spec`**, 0 axioms, 0 proof holes, 7 Couplet `ONE-LINER` proofs)
+- **Registry:** `maraca install rattle_probe` (`v0.2.0`, **7/7 ★ `full_spec`**, 0 axioms, 0 proof holes, 7 Couplet `ONE-LINER` proofs)
 
 ---
 
@@ -21,18 +21,25 @@ maraca install rattle_probe
 # Audit TLS 1.3 + post-quantum X25519MLKEM768 negotiation
 rattle-probe cloudflare.com
 
-# Enforce PQ + TLS 1.3 + minimum 30 days cert validity in CI (JSON output)
+# Enforce PQ + TLS 1.3 + minimum 30 days cert validity in CI (JSON or SARIF 2.1.0 output)
 rattle-probe api.example.com:443 --require-pq --require-tls13 --min-days 30 --json
+rattle-probe --hosts cloudflare.com,github.com --require-tls13 --sarif
 
 # Also test classical X25519 fallback compatibility
 rattle-probe cloudflare.com --pq-fallback --fail-on-warn
 ```
 
-### Example CI Step (GitHub Actions)
+### Reusable GitHub Action (`action.yml`)
 
 ```yaml
 - name: Audit TLS 1.3 & Post-Quantum Readiness
-  run: rattle-probe prod.example.com:443 --require-pq --require-tls13 --min-days 30 --json
+  uses: danieljohnmorris/rattle-probe@v0.2.0
+  with:
+    hosts: "cloudflare.com,api.example.com:443"
+    require-pq: "true"
+    require-tls13: "true"
+    min-days: "30"
+    sarif: "true"
 ```
 
 ---
@@ -42,6 +49,8 @@ rattle-probe cloudflare.com --pq-fallback --fail-on-warn
 | Flag | Description |
 |---|---|
 | `--json` | Emit machine-readable JSON (safe RFC 8259 escaping on all fields and error paths) |
+| `--sarif` | Emit SARIF 2.1.0 JSON compatible with the GitHub Security tab |
+| `--hosts <csv>` | Multi-host batch audit mode (comma-separated `host[:port]` list) |
 | `--pq-fallback` | Run a second probe without `X25519MLKEM768` to verify classical fallback |
 | `--alpn <proto>` | ALPN offer: `both` (default), `h2`, or `http/1.1` |
 | `--require-pq` | Exit `1` unless `X25519MLKEM768` (`0x11ec`) is negotiated |

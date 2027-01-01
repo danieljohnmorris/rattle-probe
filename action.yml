@@ -1,0 +1,56 @@
+name: 'rattle-probe TLS 1.3 & Post-Quantum Audit'
+description: 'Zero-C, AnTT-proved TLS 1.3 and X25519MLKEM768 post-quantum audit CLI for CI.'
+inputs:
+  target:
+    description: 'Target host[:port] or comma-separated list of hosts to probe.'
+    required: true
+  require-pq:
+    description: 'Fail unless X25519MLKEM768 (0x11ec) is negotiated.'
+    required: false
+    default: 'false'
+  require-tls13:
+    description: 'Fail unless TLS 1.3 is negotiated.'
+    required: false
+    default: 'true'
+  min-days:
+    description: 'Minimum remaining certificate validity days.'
+    required: false
+    default: '30'
+  sarif:
+    description: 'Emit SARIF 2.1.0 JSON output (for GitHub Code Scanning upload).'
+    required: false
+    default: 'false'
+  sarif-file:
+    description: 'Optional output path when sarif=true.'
+    required: false
+    default: 'rattle-probe.sarif'
+runs:
+  using: 'composite'
+  steps:
+    - name: Install maraca and rattle_probe
+      shell: bash
+      run: |
+        if ! command -v maraca >/dev/null 2>&1; then
+          curl -fsSL https://maraca.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+        fi
+        maraca install rattle_probe
+    - name: Run rattle-probe
+      shell: bash
+      run: |
+        ARGS=()
+        if [[ "${{ inputs.target }}" == *","* ]]; then
+          ARGS+=(--hosts "${{ inputs.target }}")
+        else
+          ARGS+=("${{ inputs.target }}")
+        fi
+        if [[ "${{ inputs.require-pq }}" == "true" ]]; then ARGS+=(--require-pq); fi
+        if [[ "${{ inputs.require-tls13 }}" == "true" ]]; then ARGS+=(--require-tls13); fi
+        if [[ -n "${{ inputs.min-days }}" ]]; then ARGS+=(--min-days "${{ inputs.min-days }}"); fi
+        if [[ "${{ inputs.sarif }}" == "true" ]]; then
+          ARGS+=(--sarif)
+          rattle-probe "${ARGS[@]}" > "${{ inputs.sarif-file }}"
+        else
+          rattle-probe "${ARGS[@]}" --json
+        fi

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>rattle-probe v0.1.1 — Zero-C AnTT-Proved TLS 1.3 & Post-Quantum CLI</title>
-  <meta property="og:title" content="rattle-probe v0.1.1">
+  <title>rattle-probe v0.2.0 — Zero-C AnTT-Proved TLS 1.3 & Post-Quantum CLI</title>
+  <meta property="og:title" content="rattle-probe v0.2.0">
   <meta property="og:description" content="Zero-C, AnTT-proved TLS 1.3 and post-quantum X25519MLKEM768 diagnostic and CI audit CLI built on rattle-tls and rattle-async.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -14,7 +14,7 @@
 <body>
 <header class="site-header">
     <div class="header-inner">
-      <a class="logo" href="index.html"><span>rattle-probe</span><span class="logo-ver">v0.1.1</span></a>
+      <a class="logo" href="index.html"><span>rattle-probe</span><span class="logo-ver">v0.2.0</span></a>
       <nav class="nav-links">
         <a href="index.html" class="current">Overview</a>
         <a href="#quickstart">Quickstart</a>
@@ -32,8 +32,8 @@
           <p class="lead">Zero-C, zero-OpenSSL diagnostic and CI audit CLI built on <code>rattle-tls</code> and <code>rattle-async</code>. Probes TLS 1.3 handshakes, <code>X25519MLKEM768</code> (<code>0x11ec</code>) hybrid key exchange, ALPN negotiation, and leaf certificate expiry in a 301 KB native binary.</p>
           <div class="hero-actions">
             <div class="install-cmd">
-              <span>$ maraca add rattle_probe</span>
-              <button type="button" data-copy="maraca add rattle_probe">Copy</button>
+              <span>$ maraca install rattle_probe</span>
+              <button type="button" data-copy="maraca install rattle_probe">Copy</button>
             </div>
             <a class="btn-secondary" href="https://github.com/danieljohnmorris/rattle-probe">View source</a>
           </div>
@@ -41,7 +41,7 @@
         <ul class="ledger">
           <li><span class="ledger-key">AnTT Policy Core</span><span class="ledger-val"><strong>src/policy.rt</strong> · <code>specs/Lib.antt</code> · 0 axioms · 0 proof holes</span></li>
           <li><span class="ledger-key">Post-Quantum</span><span class="ledger-val"><strong>X25519MLKEM768</strong> (<code>0x11ec</code>) hybrid key exchange + <code>--pq-fallback</code></span></li>
-          <li><span class="ledger-key">CI Audit Gates</span><span class="ledger-val"><code>--json</code> · <code>--require-pq</code> · <code>--require-tls13</code> · <code>--min-days &lt;N&gt;</code> · <code>--fail-on-warn</code></span></li>
+          <li><span class="ledger-key">CI Audit Gates</span><span class="ledger-val"><code>--json</code> · <code>--sarif</code> · <code>--hosts</code> · <code>--require-pq</code> · <code>--require-tls13</code> · <code>action.yml</code></span></li>
           <li><span class="ledger-key">Latency</span><span class="ledger-val"><strong>46.8 ms median</strong> on <code>cloudflare.com:443</code> vs 63.6 ms <code>openssl s_client</code> (26% faster)</span></li>
         </ul>
       </div>

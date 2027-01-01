@@ -26,6 +26,8 @@ struct CliOpts {
     alpn_http11_only: bool,
     fallback_check: bool,
     json: bool,
+    sarif: bool,
+    hosts_csv: String,
     require_pq: bool,
     require_tls13: bool,
     fail_on_warn: bool,
@@ -35,13 +37,16 @@ struct CliOpts {
 
 #[unconfined]
 fn print_help() {
-    println!("rattle-probe 0.1.0 — zero-C, AnTT-proved TLS 1.3 & PQ (X25519MLKEM768) audit CLI");
+    println!("rattle-probe 0.2.0 — zero-C, AnTT-proved TLS 1.3 & PQ (X25519MLKEM768) audit CLI");
     println!("");
     println!("USAGE:");
     println!("  rattle-probe <host[:port]> [OPTIONS]");
+    println!("  rattle-probe --hosts <h1,h2,...> [OPTIONS]");
     println!("");
     println!("OPTIONS:");
     println!("  --json              Emit machine-readable JSON");
+    println!("  --sarif             Emit SARIF 2.1.0 JSON for GitHub Code Scanning");
+    println!("  --hosts <csv>       Audit multiple comma-separated targets in one run");
     println!("  --pq-fallback       Also probe classical fallback (without X25519MLKEM768)");
     println!("  --alpn <proto>      ALPN offer: both (default), h2, or http/1.1");
     println!("  --require-pq        Exit 1 unless X25519MLKEM768 (0x11ec) is negotiated");
@@ -59,6 +64,8 @@ fn parse_args(args: &[String]) -> Result<CliOpts, String> {
         alpn_http11_only: false,
         fallback_check: false,
         json: false,
+        sarif: false,
+        hosts_csv: String::new(),
         require_pq: false,
         require_tls13: false,
         fail_on_warn: false,
@@ -73,6 +80,12 @@ fn parse_args(args: &[String]) -> Result<CliOpts, String> {
             return Ok(opts);
         } else if a == "--json" {
             opts.json = true;
+        } else if a == "--sarif" {
+            opts.sarif = true;
+        } else if a == "--hosts" {
+            i = i.saturating_add(1);
+            if i >= args.len() { return Err(String::from("--hosts requires a comma-separated host list")); }
+            opts.hosts_csv = String::from(args[i].as_str());
         } else if a == "--pq-fallback" {
             opts.fallback_check = true;
         } else if a == "--require-pq" {
@@ -105,10 +118,54 @@ fn parse_args(args: &[String]) -> Result<CliOpts, String> {
         }
         i = i.saturating_add(1);
     }
-    if opts.target.is_empty() && !opts.help {
-        return Err(String::from("missing <host[:port]> argument (try --help)"));
+    if opts.target.is_empty() && opts.hosts_csv.is_empty() && !opts.help {
+        return Err(String::from("missing <host[:port]> or --hosts argument (try --help)"));
     }
     Ok(opts)
+}
+
+#[partial]
+fn split_csv_hosts(csv: &str) -> Vec<String> {
+    let b = csv.as_bytes();
+    let mut out: Vec<String> = Vec::new();
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    while i <= b.len() {
+        if i == b.len() || b[i] == b',' {
+            if start < i && i <= b.len() {
+                if let Ok(s) = core::str::from_utf8(&b[start..i]) {
+                    let trimmed = s.trim();
+                    if !trimmed.is_empty() { out.push(String::from(trimmed)); }
+                }
+            }
+            start = i.saturating_add(1);
+        }
+        i = i.saturating_add(1);
+    }
+    out
+}
+
+#[partial]
+fn format_sarif_result(rule_id: &str, level: &str, target: &str, message: &str) -> String {
+    format!(
+        "{{\"ruleId\":\"{}\",\"level\":\"{}\",\"message\":{{\"text\":\"{}\"}},\"locations\":[{{\"physicalLocation\":{{\"artifactLocation\":{{\"uri\":\"tls://{}\"}}}}}}]}}",
+        json_escape(rule_id), json_escape(level), json_escape(message), json_escape(target)
+    )
+}
+
+#[partial]
+fn format_sarif_log(results: &[String]) -> String {
+    let mut joined = String::new();
+    let mut i: usize = 0;
+    while i < results.len() {
+        if i > 0 { joined.push(','); }
+        joined.push_str(results[i].as_str());
+        i = i.saturating_add(1);
+    }
+    format!(
+        "{{\"version\":\"2.1.0\",\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"runs\":[{{\"tool\":{{\"driver\":{{\"name\":\"rattle-probe\",\"version\":\"0.2.0\"}}}},\"results\":[{}]}}]}}",
+        joined
+    )
 }
 
 fn tls_err_name(e: TlsError) -> &'static str {
@@ -260,8 +317,76 @@ fn main() {
         print_help();
         return;
     }
-    let Some((host, port)) = parse_host_port(opts.target.as_str()) else {
-        let msg = format!("invalid target '{}'", opts.target);
+    let mut targets: Vec<String> = Vec::new();
+    if !opts.hosts_csv.is_empty() {
+        targets = split_csv_hosts(opts.hosts_csv.as_str());
+    }
+    if !opts.target.is_empty() {
+        targets.push(opts.target.clone());
+    }
+    if targets.is_empty() {
+        emit_cli_error(opts.json || opts.sarif, "no valid target hosts supplied");
+        std::process::exit(exit_code_for(false, true) as i32);
+    }
+
+    if opts.sarif || targets.len() > 1 {
+        let mut sarif_results: Vec<String> = Vec::new();
+        let mut any_policy_fail = false;
+        let mut any_conn_err = false;
+        let mut ti: usize = 0;
+        while ti < targets.len() {
+            let raw_t = targets[ti].as_str();
+            let Some((h, p)) = parse_host_port(raw_t) else {
+                any_conn_err = true;
+                if opts.sarif {
+                    sarif_results.push(format_sarif_result("RP001", "error", raw_t, "invalid target host:port"));
+                } else {
+                    emit_cli_error(opts.json, "invalid target");
+                }
+                ti = ti.saturating_add(1);
+                continue;
+            };
+            let addr_s = format_socket_addr(h.as_str(), p);
+            match probe_once(h.as_str(), p, true, opts.alpn_h2_only, opts.alpn_http11_only) {
+                Err(e) => {
+                    any_conn_err = true;
+                    let es = tls_err_name(e);
+                    if opts.sarif {
+                        sarif_results.push(format_sarif_result("RP002", "error", addr_s.as_str(), es));
+                    } else if opts.json {
+                        println!("{{\"host\":\"{}\",\"port\":{},\"ok\":false,\"error\":\"{}\"}}", json_escape(h.as_str()), p, es);
+                    } else {
+                        println!("{}  ERROR ({})", addr_s, es);
+                    }
+                }
+                Ok(res) => {
+                    let pq = is_pq_group(res.group);
+                    let tls13 = is_tls13_cipher(res.cipher);
+                    let has_warn = compute_has_warn(pq, false);
+                    let ok = evaluate_policy(opts.require_pq, opts.require_tls13, pq, tls13, opts.min_days, res.cert_days, opts.fail_on_warn, has_warn);
+                    if !ok { any_policy_fail = true; }
+                    if opts.sarif {
+                        let lvl = if !ok { "error" } else if has_warn { "warning" } else { "note" };
+                        let rid = if !tls13 { "RP101" } else if !pq { "RP102" } else if res.cert_days < opts.min_days { "RP103" } else { "RP000" };
+                        let msg = format!("tls13={} pq={} group={} cipher={} cert_days={}", tls13, pq, res.group_name, res.cipher_name, res.cert_days);
+                        sarif_results.push(format_sarif_result(rid, lvl, addr_s.as_str(), msg.as_str()));
+                    } else if opts.json {
+                        println!("{{\"host\":\"{}\",\"port\":{},\"ok\":{},\"tls13\":{},\"pq_hybrid\":{},\"cert_days\":{},\"group\":\"{}\"}}", json_escape(h.as_str()), p, ok, tls13, pq, res.cert_days, res.group_name);
+                    } else {
+                        println!("{}  {}  {}  days={}  {}", addr_s, res.cipher_name, res.group_name, res.cert_days, if ok { "PASS" } else { "FAIL" });
+                    }
+                }
+            }
+            ti = ti.saturating_add(1);
+        }
+        if opts.sarif {
+            println!("{}", format_sarif_log(sarif_results.as_slice()));
+        }
+        std::process::exit(exit_code_for(!any_policy_fail, any_conn_err) as i32);
+    }
+
+    let Some((host, port)) = parse_host_port(targets[0].as_str()) else {
+        let msg = format!("invalid target '{}'", targets[0]);
         emit_cli_error(opts.json, msg.as_str());
         std::process::exit(exit_code_for(false, true) as i32);
     };
