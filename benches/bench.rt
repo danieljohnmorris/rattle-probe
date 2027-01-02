@@ -1,0 +1,24 @@
+// Copyright 2026 Daniel Morris
+// SPDX-License-Identifier: Apache-2.0
+use std::time::Instant;
+
+#[partial]
+fn eval_probe_policy(require_pq: bool, require_tls13: bool, is_pq: bool, is_tls13: bool, min_days: u64, cert_days: u64) -> u32 {
+    let ok = (!require_pq || is_pq) && (!require_tls13 || is_tls13) && cert_days >= min_days;
+    if ok { 0 } else { 1 }
+}
+
+#[partial]
+fn main() {
+    let n: u64 = 200_000;
+    let mut acc: u64 = 0;
+    let t0 = Instant::now();
+    let mut i: u64 = 0;
+    while i < n {
+        acc = acc.wrapping_add(eval_probe_policy(true, true, true, true, 30, 30 + (i % 60)) as u64);
+        i += 1;
+    }
+    let ns = (t0.elapsed().as_nanos() as u64) / n;
+    println!("BENCH probe_policy_eval {}", if ns == 0 { 1 } else { ns });
+    if acc == 0xdead_beef_cafe_babe { println!("{}", acc); }
+}
